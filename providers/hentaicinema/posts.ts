@@ -1,4 +1,3 @@
-
 import { Post, ProviderContext } from "../types";
 import { site } from "./config";
 
@@ -7,6 +6,7 @@ const clean = (value: string) =>
 
 const absolute = (base: string, value?: string) => {
   if (!value) return "";
+
   try {
     return new URL(value, base).href;
   } catch {
@@ -24,9 +24,9 @@ async function fetchPage(
       ...providerContext.commonHeaders,
       "User-Agent":
         "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
-      "Accept":
+      Accept:
         "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "Referer": site.baseUrl,
+      Referer: site.baseUrl,
     },
     timeout: 20000,
     signal,
@@ -45,54 +45,55 @@ function extractPosts(
   const $ = providerContext.cheerio.load(html);
   const results = new Map<string, Post>();
 
-  const selectors = [
-    ".bs",
-    ".bsx",
-    ".listupd .bs",
-    ".listupd .bsx",
-    ".post",
-    ".post-item",
-    ".anime-item",
-    ".film",
-    ".item",
-    "article"
-  ];
+  // HentaiCinema homepage and search-result card selectors
+  let cards = $(
+    "#first_load_result > div, .kira-grid-listing > div"
+  ).toArray();
 
-  let cards = $(selectors.join(",")).toArray();
-
+  // Fallback if the site changes its outer wrapper
   if (!cards.length) {
-    cards = $("main a[href], #content a[href], .site-main a[href]").toArray();
+    cards = $(".kira-anime").toArray();
   }
 
   for (const card of cards) {
     const el = $(card);
-    const anchor = el.is("a")
-      ? el
-      : el.find("a[href]").first();
+
+    // The title link is outside .kira-anime on search results
+    const titleAnchor = el.find("h3 a[href]").first();
+
+    // The image/play link is inside .kira-anime
+    const animeArea = el.find(".kira-anime").first();
+
+    const playAnchor = animeArea
+      .find("a[data-tippy-trigger][href]")
+      .first();
+
+    const anchor = titleAnchor.length
+      ? titleAnchor
+      : playAnchor;
 
     const link = absolute(pageUrl, anchor.attr("href"));
 
     if (
       !link ||
       !/^https?:\/\//i.test(link) ||
-      link === site.baseUrl ||
+      new URL(link).hostname !== new URL(site.baseUrl).hostname ||
       results.has(link)
     ) {
       continue;
     }
 
     const title = clean(
+      titleAnchor.find("[data-nt-title]").first().text() ||
+      titleAnchor.text() ||
       anchor.attr("title") ||
-      el.find(".tt, .title, .entry-title, h2, h3, h4")
-        .first()
-        .text() ||
-      el.find("img").first().attr("alt") ||
-      anchor.text()
+      animeArea.find("img").first().attr("alt") ||
+      ""
     );
 
     if (!title || title.length < 2) continue;
 
-    const img = el.find("img").first();
+    const img = animeArea.find("img").first();
 
     const image = absolute(
       pageUrl,
@@ -126,25 +127,16 @@ export const getPosts = async function ({
   signal: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
+  // Pagination URL is not confirmed in the supplied HTML.
+  if (page > 1) return [];
+
   let url: string;
 
   try {
-    const root = filter && /^https?:\/\//i.test(filter)
-      ? filter
-      : new URL(filter || "/", site.baseUrl).href;
-
-    const parsed = new URL(root);
-
-    if (page > 1) {
-      if (parsed.search) {
-        parsed.searchParams.set("paged", String(page));
-      } else {
-        parsed.pathname = parsed.pathname.replace(/\/?$/, "/") +
-          `page/${page}/`;
-      }
-    }
-
-    url = parsed.href;
+    url =
+      filter && /^https?:\/\//i.test(filter)
+        ? filter
+        : new URL(filter || "/", site.baseUrl).href;
   } catch {
     url = site.baseUrl;
   }
@@ -167,12 +159,11 @@ export const getSearchPosts = async function ({
   signal: AbortSignal;
   providerContext: ProviderContext;
 }): Promise<Post[]> {
-  const url = new URL("/?s=", site.baseUrl);
-  url.searchParams.set("s", searchQuery);
+  // Pagination URL is not confirmed in the supplied HTML.
+  if (page > 1) return [];
 
-  if (page > 1) {
-    url.searchParams.set("paged", String(page));
-  }
+  const url = new URL("/search/", site.baseUrl);
+  url.searchParams.set("s_keyword", searchQuery);
 
   const html = await fetchPage(
     url.href,
