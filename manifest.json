@@ -53,7 +53,7 @@
     "hasSettings": true,
     "disabled": false
   },
-  {
+    {
     "display_name": "TheOGPirateBot",
     "value": "theogpiratebot",
     "version": "1.0.0",
@@ -62,14 +62,13 @@
     "hasSettings": true,
     "disabled": false
   },
-,
-{
-  "display_name": "Example (Disabled)",
-  "value": "example",
-  "version": "1.0",
-  "icon": "",
-  "type": "global",
-  "hasSettings": true,
-  "disabled": true
-}
+  {
+    "display_name": "Example (Disabled)",
+    "value": "example",
+    "version": "1.0",
+    "icon": "",
+    "type": "global",
+    "hasSettings": true,
+    "disabled": true
+  }
 ]
