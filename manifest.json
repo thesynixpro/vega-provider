@@ -1,9 +1,63 @@
 [
   {
-    "display_name": "EXAMPLE",
-    "value": "example",
-    "version": "1.0",
-    "icon": "",
+    "display_name": "HindiAnime",
+    "value": "hindianime",
+    "version": "1.0.0",
+    "icon": "https://www.google.com/s2/favicons?domain=hindianime.site&sz=128",
+    "type": "global",
+    "hasSettings": true,
+    "disabled": false
+  },
+  {
+    "display_name": "HentaiCinema",
+    "value": "hentaicinema",
+    "version": "1.0.0",
+    "icon": "https://www.google.com/s2/favicons?domain=anime.hentaicinema.com&sz=128",
+    "type": "global",
+    "hasSettings": true,
+    "disabled": false
+  },
+  {
+    "display_name": "HindiDubAnime",
+    "value": "hindidubanime",
+    "version": "1.0.0",
+    "icon": "https://www.google.com/s2/favicons?domain=hindidubanime.com&sz=128",
+    "type": "global",
+    "hasSettings": true,
+    "disabled": false
+  },
+  {
+    "display_name": "AnimixStream",
+    "value": "animixstream",
+    "version": "1.0.0",
+    "icon": "https://www.google.com/s2/favicons?domain=animixstream.com&sz=128",
+    "type": "global",
+    "hasSettings": true,
+    "disabled": false
+  },
+  {
+    "display_name": "HindiAnimeCom",
+    "value": "hindianimecom",
+    "version": "1.0.0",
+    "icon": "https://www.google.com/s2/favicons?domain=hindi-anime.com&sz=128",
+    "type": "global",
+    "hasSettings": true,
+    "disabled": false
+  },
+  {
+    "display_name": "AnimaHD",
+    "value": "animahd",
+    "version": "1.0.0",
+    "icon": "https://www.google.com/s2/favicons?domain=animahd.com&sz=128",
+    "type": "global",
+    "hasSettings": true,
+    "disabled": false
+  },
+  {
+    "display_name": "TheOGPirateBot",
+    "value": "theogpiratebot",
+    "version": "1.0.0",
+    "icon": "https://www.google.com/s2/favicons?domain=theogpiratebot.online&sz=128",
     "type": "global",
     "hasSettings": true,
     "disabled": false
