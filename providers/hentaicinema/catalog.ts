@@ -1,10 +1,11 @@
 export const catalog = [
   { title: "Latest Anime", filter: "/" },
-  { title: "Hindi Dubbed", filter: "/?s=hindi+dubbed" },
+  { title: "Hindi Dubbed", filter: "/search/?s_keyword=hindi+dubbed" },
 ];
+
 export const genres = [
-  { title: "Action", filter: "/?s=action" },
-  { title: "Adventure", filter: "/?s=adventure" },
-  { title: "Comedy", filter: "/?s=comedy" },
-  { title: "Romance", filter: "/?s=romance" },
+  { title: "Action", filter: "/search/?s_keyword=action" },
+  { title: "Adventure", filter: "/search/?s_keyword=adventure" },
+  { title: "Comedy", filter: "/search/?s_keyword=comedy" },
+  { title: "Romance", filter: "/search/?s_keyword=romance" },
 ];
