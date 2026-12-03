@@ -1,6 +1,8 @@
+
 import { SiteConfig } from "../extractors/site";
+
 export const site: SiteConfig = {
   name: "HentaiCinema",
-  baseUrl: "https://anime.hentaicinema.com/",
+  baseUrl: "https://hentaicinema.com/",
   searchPath: "/?s=",
 };
