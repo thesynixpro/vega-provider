@@ -9,15 +9,6 @@
     "disabled": false
   },
   {
-    "display_name": "HentaiCinema",
-    "value": "hentaicinema",
-    "version": "1.0.0",
-    "icon": "https://www.google.com/s2/favicons?domain=hentaicinema.com&sz=128",
-    "type": "global",
-    "hasSettings": true,
-    "disabled": false
-  },
-  {
     "display_name": "HindiDubAnime",
     "value": "hindidubanime",
     "version": "1.0.0",
