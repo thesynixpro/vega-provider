@@ -359,7 +359,7 @@ async function looksLikeMedia(
   }
 }
 
-// MultiDUB ("iqsmartgames") — the site's own embed API returns the real
+// MultiDUB ("iqsmartgames") â the site's own embed API returns the real
 // source links (direct .mp4/.m3u8 or player pages that usually expose one).
 // Falls back to the ddn file page's Cloudflare worker URL only if it passes a
 // media HEAD check (that worker serves an HTML challenge to plain players).
@@ -381,7 +381,7 @@ async function resolveMultidub(
 
   const streams: Stream[] = [];
 
-  // 1) Site's own embed API (POST) — same call the player makes in the browser.
+  // 1) Site's own embed API (POST) â same call the player makes in the browser.
   try {
     const currentDomain = encodeURIComponent(
       '["hentaicinema.com","pro.iqsmartgames.com"]'
@@ -428,7 +428,7 @@ async function resolveMultidub(
             });
           }
         } else {
-          // Source points at a player page — scrape a direct media URL from it.
+          // Source points at a player page â scrape a direct media URL from it.
           try {
             const page = await getHtml(link, providerContext, embed.url, signal);
             const found = page.match(MEDIA_RE);
@@ -675,4 +675,3 @@ export const getStream = async function ({ link, type, signal, providerContext, 
 
   return graded.map((g) => g.s);
 };
-[exit code: 0]
