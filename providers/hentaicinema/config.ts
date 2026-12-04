@@ -1,7 +1,7 @@
 import { SiteConfig } from "../extractors/site";
 
 export const site: SiteConfig = {
-  name: "HentaiCinema",
+  name: "hencinema",
   baseUrl: "https://hentaicinema.com/",
   searchPath: "/search/?s_keyword=",
 };
