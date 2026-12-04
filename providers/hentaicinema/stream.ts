@@ -245,6 +245,68 @@ const aes256Ctr = (data: number[], key: number[]): number[] => {
 
 const DATAS_RE = /const\s+datas\s*=\s*"([^"]+)"/;
 
+const BASE64_CHARS =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const encodeBase64 = (bytes: number[]): string => {
+  let out = "";
+  let i = 0;
+  for (; i + 2 < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out +=
+      BASE64_CHARS[(n >> 18) & 63] +
+      BASE64_CHARS[(n >> 12) & 63] +
+      BASE64_CHARS[(n >> 6) & 63] +
+      BASE64_CHARS[n & 63];
+  }
+  const rem = bytes.length - i;
+  if (rem === 1) {
+    const n = bytes[i] << 16;
+    out += BASE64_CHARS[(n >> 18) & 63] + BASE64_CHARS[(n >> 12) & 63];
+  } else if (rem === 2) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
+    out +=
+      BASE64_CHARS[(n >> 18) & 63] +
+      BASE64_CHARS[(n >> 12) & 63] +
+      BASE64_CHARS[(n >> 6) & 63];
+  }
+  return out;
+};
+
+// The abyss/Cloud player never serves a plain file: it streams 2 MiB chunks
+// through `/sora/<size>/<token>`. The token double-base64-encodes the
+// AES-256-CTR encryption of `/mp4/<md5_id>/<res_id>/<size>/2097152/0`, whose
+// key is `MD5(<size as raw digit bytes>)` (digits become 0x00-0x09, not ASCII).
+const cloudKeyFromSize = (size: number): string => {
+  const sizeStr = String(size);
+  let digitBytes = "";
+  for (let i = 0; i < sizeStr.length; i++) {
+    digitBytes += String.fromCharCode(sizeStr.charCodeAt(i) - 48);
+  }
+  return md5Hex(digitBytes);
+};
+
+const cloudSegmentUrl = (
+  mp4: CloudMp4,
+  base: string,
+  source: CloudSource,
+  index: number
+): string | null => {
+  const size = source.size;
+  const resId = source.res_id;
+  const sub = source.sub;
+  if (!size || !resId || !sub) return null;
+  const domains = mp4.domains || [];
+  const suffix = (domains[0] || "").split(".").slice(1).join(".");
+  const host = suffix || "sssrr.org";
+  const path = "/mp4/" + base + "/" + resId + "/" + size + "/2097152/" + index;
+  const keyHex = cloudKeyFromSize(size);
+  const keyBytes: number[] = [];
+  for (let i = 0; i < keyHex.length; i++) keyBytes.push(keyHex.charCodeAt(i));
+  const cipher = aes256Ctr(toBytes(path), keyBytes);
+  const token = encodeBase64(toBytes(encodeBase64(cipher)));
+  return "https://" + sub + "." + host + "/sora/" + size + "/" + token;
+};
+
 const headers = (referer: string) => ({
   "User-Agent":
     "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
@@ -321,7 +383,7 @@ const mediaHeaders = {
 };
 
 // The abyss/Cloud CDN rejects requests without an abysscdn referer.
-const cloudMediaHeaders = {
+const cloudSegmentHeaders = {
   "User-Agent":
     "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
   Referer: "https://abysscdn.com/",
@@ -502,6 +564,8 @@ type CloudMp4 = {
   sources?: CloudSource[];
   fristDatas?: CloudFirst[];
   domains?: string[];
+  id?: string | number;
+  md5_id?: number | string;
 };
 
 async function resolveCloud(
@@ -545,32 +609,30 @@ async function resolveCloud(
     const mp4 = parsed.mp4;
     if (!mp4) return [];
 
-    // `fristDatas` (the site's own typo) holds one full-file MP4 per quality.
+    // The `/mp4/<md5_id>/...` path uses the id from the outer `datas` blob.
+    const base = String(meta.md5_id ?? mp4.md5_id ?? mp4.id ?? "");
+    if (!base) return [];
+
+    // The `fristDatas[].url` files are a Cloudflare-gated ad trap (they
+    // return HTML, not video), so the only real media path is the chunked
+    // `/sora/<size>/<token>` proxy the in-page player itself uses.
     const out: Stream[] = [];
-    for (const item of mp4.fristDatas || []) {
-      if (!item?.url) continue;
-      const source = (mp4.sources || []).find((s) => s?.res_id === item.res_id);
+    const sources = (mp4.sources || []).filter((s) => s && s.size && s.res_id && s.sub);
+    // Prefer H.264 over AV1: many ExoPlayer builds cannot decode AV1.
+    sources.sort((a, b) => (/av1/i.test(a.codec || "") ? 1 : 0) - (/av1/i.test(b.codec || "") ? 1 : 0));
+
+    for (const source of sources) {
+      const link = cloudSegmentUrl(mp4, base, source, 0);
+      if (!link) continue;
       out.push({
         server: embed.server,
-        link: item.url,
+        link,
         type: "mp4",
-        quality: source?.label || "Auto",
-        headers: cloudMediaHeaders,
+        quality: source.label || "Auto",
+        headers: cloudSegmentHeaders,
       });
     }
 
-    // Prefer H.264 over AV1: many ExoPlayer builds cannot decode AV1.
-    out.sort((a, b) => {
-      const rank = (s: Stream) => {
-        const codec = (mp4.sources || []).find((x) => x?.label === s.quality)?.codec;
-        return /av1/i.test(codec || "") ? 1 : 0;
-      };
-      return rank(a) - rank(b);
-    });
-
-    // The player exposes no public HLS/DASH playlist - it streams through a
-    // chunked proxy. The only plain files it exposes are the `fristDatas` MP4s
-    // above (full-file URLs on the `*.sssrr.org` CDN), so there is no fallback.
     return out;
   } catch {
     return [];
