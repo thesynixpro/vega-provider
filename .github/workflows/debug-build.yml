@@ -1,9 +1,12 @@
 name: Debug build error
 
-# Manual only. Collects build/type diagnostics and pushes them to the
-# `debug-log` branch so they can be read without downloading Actions logs.
+# Manual (workflow_dispatch) or automatic when a commit lands on the
+# `debug-request` branch. Collects build/type diagnostics and pushes them to
+# the `debug-log` branch so they can be read without downloading Actions logs.
 on:
   workflow_dispatch:
+  push:
+    branches: [debug-request]
 
 permissions:
   contents: write
@@ -53,3 +56,4 @@ jobs:
           git add -f debug-build.log
           git commit -m "debug: build diagnostics" || echo "nothing to commit"
           git push -f origin debug-log
+[exit code: 0]
