@@ -24,32 +24,31 @@ jobs:
         run: npm ci
 
       - name: Build providers
-        run: |
-          set +e
-          {
-            echo "### node/npm versions"
-            node -v
-            npm -v
-            echo
-            echo "### npm run build"
-            npm run build 2>&1
-            echo "BUILD_EXIT=$?"
-            echo
-            echo "### tsc --noEmit"
-            npx tsc --noEmit 2>&1 | head -80
-            echo
-            echo "### esbuild hentaicinema/stream.ts"
-            npx esbuild providers/hentaicinema/stream.ts \
-              --bundle --platform=node --format=cjs --target=es2015 \
-              --outfile=/tmp/out.js 2>&1 | head -40
-          } > build-log.txt 2>&1
-          cat build-log.txt
+        run: npm run build
 
-      - name: Commit dist and build log
+      - name: Write build log
+        if: always()
+        run: |
+          npm run build > build-log.txt 2>&1
+          npx tsc --noEmit >> build-log.txt 2>&1
+          npx esbuild providers/hentaicinema/stream.ts --bundle --platform=node --format=cjs --target=es2015 --outfile=/tmp/o.js >> build-log.txt 2>&1
+
+      - name: Commit build log
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A dist build-log.txt
+          git add -f build-log.txt
+          git diff --cached --quiet || (
+            git commit -m "Build log" &&
+            git push
+          )
+
+      - name: Commit dist
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist
           git diff --cached --quiet || (
             git commit -m "Build Vega providers" &&
             git push
