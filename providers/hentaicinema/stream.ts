@@ -568,20 +568,9 @@ async function resolveCloud(
       return rank(a) - rank(b);
     });
 
-    // Fallback: per-quality HLS proxy.
-    if (!out.length) {
-      for (const source of mp4.sources || []) {
-        if (!source?.sub || !source?.size) continue;
-        out.push({
-          server: embed.server,
-          link: `https://${source.sub}.sssrr.org/hls/${source.size}/${source.res_id}/master.m3u8`,
-          type: "m3u8",
-          quality: source.label || "Auto",
-          headers: cloudMediaHeaders,
-        });
-      }
-    }
-
+    // The player exposes no public HLS/DASH playlist - it streams through a
+    // chunked proxy. The only plain files it exposes are the `fristDatas` MP4s
+    // above (full-file URLs on the `*.sssrr.org` CDN), so there is no fallback.
     return out;
   } catch {
     return [];
