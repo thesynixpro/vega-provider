@@ -103,56 +103,172 @@ function collectEmbeds(
 }
 
 const DDN_HOST = "ddn.iqsmartgames.com";
+const EMBED_HELPER_URL = "https://pro.iqsmartgames.com/embedhelper2.php";
 const WORKER_FILE_URL_RE =
   /(?:const\s+fileurl|name="source_url"\s+value)\s*=\s*"([^"]+)"/;
 const SID_RE = /sid\s*=\s*"([^"\\]+)"/;
 
-// MultiDUB ("iqsmartgames") file page exposes a direct MP4 URL
-// (`https://ddn.iqsmartgames.com/file/<id>` -> `const fileurl = "..."`).
+const mediaHeaders = {
+  "User-Agent":
+    "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+  Referer: "https://pro.iqsmartgames.com/",
+  Accept: "*/*",
+};
+
+const classifyMedia = (url: string): "" | "m3u8" | "mpd" | "mp4" => {
+  if (/\.m3u8(?:$|[?#])/i.test(url)) return "m3u8";
+  if (/\.mpd(?:$|[?#])/i.test(url)) return "mpd";
+  if (/\.(?:mp4|webm)(?:$|[?#])/i.test(url)) return "mp4";
+  return "";
+};
+
+// A quick HEAD sanity check so we never hand ExoPlayer an HTML challenge page
+// (Cloudflare/anti-bot) as if it were a video. If HEAD is inconclusive we
+// optimistically accept the link - the site's own sources are usually direct.
+async function looksLikeMedia(
+  url: string,
+  providerContext: ProviderContext,
+  signal?: AbortSignal
+): Promise<boolean> {
+  try {
+    const head = await providerContext.axios.head(url, {
+      headers: mediaHeaders,
+      timeout: 10000,
+      signal,
+    });
+    const ct = String((head.headers || {})["content-type"] || "").toLowerCase();
+    if (!ct) return true;
+    if (ct.includes("text/html") || ct.includes("application/json")) return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+// MultiDUB ("iqsmartgames") — the site's own embed API returns the real
+// source links (direct .mp4/.m3u8 or player pages that usually expose one).
+// Falls back to the ddn file page's Cloudflare worker URL only if it passes a
+// media HEAD check (that worker serves an HTML challenge to plain players).
 async function resolveMultidub(
   embed: Embed,
   providerContext: ProviderContext,
   signal?: AbortSignal
 ): Promise<Stream | null> {
+  // Extract the file id from the embed URL (`/embed/<id>`) or the page's `sid`.
+  const pathId = (embed.url.match(/\/embed\/([^/?#]+)/i) || [])[1] || "";
+  let html = "";
   try {
-    // Extract the file id from the embed URL (`/embed/<id>`) or the page's `sid`.
-    const pathId = (embed.url.match(/\/embed\/([^/?#]+)/i) || [])[1] || "";
-    const html = await getHtml(embed.url, providerContext, embed.url, signal);
-    const id = pathId || (html.match(SID_RE) || [])[1] || "";
-    if (!id) return null;
+    html = await getHtml(embed.url, providerContext, embed.url, signal);
+  } catch {
+    /* continue with path id only */
+  }
+  const sid = pathId || (html.match(SID_RE) || [])[1] || "";
+  if (!sid) return null;
 
+  const streams: Stream[] = [];
+
+  // 1) Site's own embed API (POST) — same call the player makes in the browser.
+  try {
+    const currentDomain = encodeURIComponent(
+      '["hentaicinema.com","pro.iqsmartgames.com"]'
+    );
+    const body =
+      "sid=" + encodeURIComponent(sid) + "&UserFavSite=&currentDomain=" + currentDomain;
+    const resp = await providerContext.axios.post(EMBED_HELPER_URL, body, {
+      headers: {
+        ...providerContext.commonHeaders,
+        ...mediaHeaders,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      timeout: 15000,
+      signal,
+    });
+
+    const data = resp.data;
+    if (data && typeof data === "object" && data.sources) {
+      const sources = data.sources || {};
+      let names: Record<string, string> = {};
+      if (data.mresult) {
+        try {
+          names = JSON.parse(decodeBase64(String(data.mresult)));
+        } catch {
+          names = {};
+        }
+      }
+
+      for (const key of Object.keys(sources)) {
+        const entry = sources[key] || {};
+        const link = entry.link || entry.url || entry.src || "";
+        if (!link || !/^https?:/i.test(link)) continue;
+        const display = names[key] || entry.name || key;
+
+        const type = classifyMedia(link);
+        if (type) {
+          if (await looksLikeMedia(link, providerContext, signal)) {
+            streams.push({
+              server: display,
+              link,
+              type,
+              quality: "Auto",
+              headers: mediaHeaders,
+            });
+          }
+        } else {
+          // Source points at a player page — scrape a direct media URL from it.
+          try {
+            const page = await getHtml(link, providerContext, embed.url, signal);
+            const found = page.match(MEDIA_RE);
+            if (found) {
+              const target = absolute(link, found[0]);
+              if (target && classifyMedia(target)) {
+                streams.push({
+                  server: display,
+                  link: target,
+                  type: classifyMedia(target),
+                  quality: "Auto",
+                  headers: mediaHeaders,
+                });
+              }
+            }
+          } catch {
+            /* source page unreachable */
+          }
+        }
+      }
+    }
+  } catch {
+    /* API call failed */
+  }
+
+  // 2) ddn file page worker MP4, but only when it really serves a video.
+  try {
     const page = await getHtml(
-      `https://${DDN_HOST}/file/${encodeURIComponent(id)}`,
+      `https://${DDN_HOST}/file/${encodeURIComponent(sid)}`,
       providerContext,
       embed.url,
       signal
     );
     const match = page.match(WORKER_FILE_URL_RE);
-    if (!match) return null;
-
-    // The JS literal escapes slashes (`\/`) and HTML may encode `&` -> `&amp;`.
-    const link = match[1]
-      .replace(/\\\//g, "/")
-      .replace(/&amp;/g, "&")
-      .replace(/&quot;/g, '"');
-
-    return {
-      server: embed.server,
-      link,
-      type: "mp4",
-      quality: "Auto",
-      // The Cloudflare worker serving the MP4 rejects requests without a
-      // browser-like User-Agent (ExoPlayer's default UA gets a 403).
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-        Referer: "https://pro.iqsmartgames.com/",
-        Accept: "*/*",
-      },
-    };
+    if (match) {
+      const link = match[1]
+        .replace(/\\\//g, "/")
+        .replace(/&amp;/g, "&")
+        .replace(/&quot;/g, '"');
+      if (await looksLikeMedia(link, providerContext, signal)) {
+        streams.push({
+          server: embed.server,
+          link,
+          type: "mp4",
+          quality: "Auto",
+          headers: mediaHeaders,
+        });
+      }
+    }
   } catch {
-    return null;
+    /* file page unreachable */
   }
+
+  return streams[0] || null;
 }
 
 // Cloud players (abyssplayer / dubanime) decrypt the video in-browser and
@@ -349,20 +465,9 @@ export const getStream = async function ({ link, type, signal, providerContext, 
     streams.push(stream);
   }
 
-  // 2) Fallback: only if NO direct media could be resolved do we offer the
-  // embed iframes themselves. Mixing the two would make the app pick an
-  // unplayable iframe over a working direct file.
-  if (!streams.length) {
-    for (const embed of embeds) {
-      if (!/^https?:/i.test(embed.url)) continue;
-      streams.push({
-        server: embed.server,
-        link: embed.url,
-        type: "iframe",
-        quality: "Auto",
-      });
-    }
-  }
+  // 2) No iframe fallback: the app's player cannot play iframe URLs (they
+  // produce ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED), so only resolved media
+  // is ever returned. If nothing resolved, return an empty list.
 
   // Download-optimised ordering: direct media first, iframe embeds last.
   const graded = streams.map((s, i) => ({
