@@ -1,1 +1,1 @@
-Trigger the debug workflow.
+trigger
