@@ -156,58 +156,71 @@ async function resolveMultidub(
 }
 
 // Cloud players (abyssplayer / dubanime) decrypt the video in-browser and
-// hand the final file URL to jwplayer. Vega's `openWebView` lets us run the
-// site's own JS in a real WebView and harvest that URL - no decryption logic
-// needed on our side, and any Cloudflare challenge is solved by the WebView.
+// hand the final file URL to jwplayer. Vega's `openWebView` runs the page in a
+// real WebView (solving any Cloudflare challenge itself) and returns the final
+// rendered HTML (`OpenWebViewResult.data` = document.documentElement.outerHTML).
+// We inject a script that waits for jwplayer's playlist and then stamps the
+// resolved file URL into a marker element - which is present in the returned
+// HTML - so no decryption logic is needed on our side.
 const CLOUD_HOSTS = /abyssplayer\.com|dubanime\.me/i;
 
 const WEBVIEW_HARVEST_JS = `(function(){
-  var found = false;
-  function extract(){
+  var el = document.getElementById('__hc_media');
+  if(el) return;
+  var stamp = function(){
     try{
-      if(!window.jwplayer) return null;
-      var p = jwplayer();
-      var item = typeof p.getPlaylistItem === 'function' ? p.getPlaylistItem() : null;
-      if(item){
-        var f = item.file || (item.sources && item.sources.length && item.sources[0].file);
-        if(f) return f;
-      }
-      var pl = typeof p.getPlaylist === 'function' ? p.getPlaylist() : null;
-      if(pl && pl.length && pl[0]){
-        var f2 = pl[0].file || (pl[0].sources && pl[0].sources.length && pl[0].sources[0].file);
-        if(f2) return f2;
-      }
-      var cfg = typeof p.getConfig === 'function' ? p.getConfig() : null;
-      if(cfg){
-        if(cfg.file) return cfg.file;
-        if(cfg.sources && cfg.sources.length) return cfg.sources[0].file;
-        if(cfg.playlist && cfg.playlist.length){
-          var f3 = cfg.playlist[0].file || (cfg.playlist[0].sources && cfg.playlist[0].sources.length && cfg.playlist[0].sources[0].file);
-          if(f3) return f3;
+      var f = null;
+      if(window.jwplayer){
+        var p = jwplayer();
+        var item = typeof p.getPlaylistItem === 'function' ? p.getPlaylistItem() : null;
+        if(item){
+          f = item.file || (item.sources && item.sources.length && item.sources[0].file);
+        }
+        if(!f){
+          var pl = typeof p.getPlaylist === 'function' ? p.getPlaylist() : null;
+          if(pl && pl.length && pl[0]){
+            f = pl[0].file || (pl[0].sources && pl[0].sources.length && pl[0].sources[0].file);
+          }
+        }
+        if(!f){
+          var cfg = typeof p.getConfig === 'function' ? p.getConfig() : null;
+          if(cfg){
+            if(cfg.file) f = cfg.file;
+            else if(cfg.sources && cfg.sources.length) f = cfg.sources[0].file;
+            else if(cfg.playlist && cfg.playlist.length){
+              f = cfg.playlist[0].file || (cfg.playlist[0].sources && cfg.playlist[0].sources.length && cfg.playlist[0].sources[0].file);
+            }
+          }
         }
       }
-    }catch(e){}
-    return null;
-  }
-  function send(file){
-    try{
-      var msg = JSON.stringify({__waf:true,data:{media:file,ua:navigator.userAgent,cookies:document.cookie}});
-      if(window.ReactNativeWebView && window.ReactNativeWebView.postMessage){
-        window.ReactNativeWebView.postMessage(msg);
-        found = true;
-      } else if(window.parent && window.parent.ReactNativeWebView && window.parent.ReactNativeWebView.postMessage){
-        window.parent.ReactNativeWebView.postMessage(msg);
-        found = true;
+      // Last resort: any <video>/<source> already in the DOM.
+      if(!f){
+        var v = document.querySelector('video[src]');
+        if(v) f = v.src;
+        else {
+          var s = document.querySelector('video source[src]');
+          if(s) f = s.src;
+        }
+      }
+      if(f && /^(https?:|blob:)/i.test(f)){
+        var d = document.createElement('div');
+        d.id = '__hc_media';
+        d.style.display = 'none';
+        d.setAttribute('data-hc-media', f);
+        d.setAttribute('data-hc-ua', navigator.userAgent);
+        d.setAttribute('data-hc-cookie', document.cookie || '');
+        document.documentElement.appendChild(d);
+        return true;
       }
     }catch(e){}
-  }
+    return false;
+  };
   var tries = 0;
   var t = setInterval(function(){
-    if(found || tries >= 40){ clearInterval(t); return; }
+    if(stamp() || tries >= 40){ clearInterval(t); }
     tries++;
-    var f = extract();
-    if(f) send(f);
   }, 500);
+  try { setTimeout(function(){ clearInterval(t); }, 30000); } catch(e){}
 })();
 `;
 
@@ -229,35 +242,28 @@ async function resolveCloudWebView(
     let ua = result.userAgent || "";
     let cookies = result.cookies || "";
 
-    // The injected script posts { __waf: true, data: { media, ua, cookies } }.
-    // The app returns it (stringified or already parsed) as `result.data`.
-    let payload: any = result.data;
-    if (typeof payload === "string") {
-      try {
-        payload = JSON.parse(payload);
-      } catch {
-        payload = null;
-      }
-    }
-    if (payload && typeof payload === "object") {
-      const d = payload.data || payload;
-      if (d && typeof d === "object") {
-        media = d.media || d.file || d.url;
-        if (d.ua) ua = d.ua;
-        if (d.cookies) cookies = d.cookies;
-      } else if (typeof d === "string" && /^https?:/i.test(d)) {
-        media = d;
-      }
+    // `result.data` is the final rendered HTML (outerHTML). Our injected
+    // script stamps the jwplayer-resolved file URL into a marker element
+    // (`div#__hc_media[data-hc-media]`); parse it out of the HTML.
+    const html = typeof result.data === "string" ? result.data : "";
+    const markerMatch = html.match(/<div[^>]*id=["']__hc_media["'][^>]*>/);
+    if (markerMatch) {
+      const attrs = markerMatch[0];
+      const urlMatch = attrs.match(/data-hc-media=["']([^"']+)["']/);
+      if (urlMatch) media = urlMatch[1];
+      const uaMatch = attrs.match(/data-hc-ua=["']([^"']*)["']/);
+      if (uaMatch) ua = uaMatch[1];
+      const cookieMatch = attrs.match(/data-hc-cookie=["']([^"']*)["']/);
+      if (cookieMatch) cookies = cookieMatch[1];
     }
     if (!media) {
       // Fallback: scrape the returned HTML for a media URL.
-      const html = typeof result.data === "string" ? result.data : "";
       const m = html.match(/["']([^"']+\.(?:m3u8|mp4|mpd)(?:\?[^"']*)?)["']/i);
       if (m) media = m[1];
     }
     if (!media) return null;
 
-    media = media.replace(/\\\//g, "/");
+    media = media.replace(/\\\//g, "/").replace(/&amp;/g, "&");
     const headers: Record<string, string> = {};
     if (ua) headers["User-Agent"] = ua;
     if (cookies) headers["Cookie"] = cookies;
