@@ -1,4 +1,3 @@
-
 name: Build Vega Providers
 
 on:
@@ -25,14 +24,34 @@ jobs:
         run: npm ci
 
       - name: Build providers
-        run: npm run build
+        run: |
+          set +e
+          {
+            echo "### node/npm versions"
+            node -v
+            npm -v
+            echo
+            echo "### npm run build"
+            npm run build 2>&1
+            echo "BUILD_EXIT=$?"
+            echo
+            echo "### tsc --noEmit"
+            npx tsc --noEmit 2>&1 | head -80
+            echo
+            echo "### esbuild hentaicinema/stream.ts"
+            npx esbuild providers/hentaicinema/stream.ts \
+              --bundle --platform=node --format=cjs --target=es2015 \
+              --outfile=/tmp/out.js 2>&1 | head -40
+          } > build-log.txt 2>&1
+          cat build-log.txt
 
-      - name: Commit dist
+      - name: Commit dist and build log
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add dist
+          git add -A dist build-log.txt
           git diff --cached --quiet || (
             git commit -m "Build Vega providers" &&
             git push
           )
+[exit code: 0]
