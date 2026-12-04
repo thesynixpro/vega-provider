@@ -24,25 +24,9 @@ jobs:
         run: npm ci
 
       - name: Build providers
-        continue-on-error: true
-        run: |
-          npm run build > build-log.txt 2>&1
-          npx tsc --noEmit >> build-log.txt 2>&1
-          npx esbuild providers/hentaicinema/stream.ts --bundle --platform=node --format=cjs --target=es2015 --outfile=/tmp/o.js >> build-log.txt 2>&1
-          true
-
-      - name: Publish build log
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f build-log.txt
-          git diff --cached --quiet || (
-            git commit -m "Build log" &&
-            git push
-          )
+        run: npm run build
 
       - name: Commit dist
-        if: success()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
